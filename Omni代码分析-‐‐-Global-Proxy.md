@@ -267,7 +267,179 @@ tools/
         └── omni_infer_server_template.yml         # 服务器配置模板
 ```
 
+Docker目录相关说明已在部署视图页体现，本节不再赘述
+
 ## Ansible
+
+### Ansible脚本基础知识
+
+* Inventory脚本中定义了主机相关的信息，指定P、D、C主机组，以及相关的参数介绍，详见[omni_infer_inventory_used_for_2P1D.yml](https://gitee.com/omniai/omniinfer/blob/master/tools/ansible/template/omni_infer_inventory_used_for_2P1D.yml)
+* Server_Template中定义了各主机组上的执行任务，详见[omni_infer_server_template](https://gitee.com/omniai/omniinfer/blob/master/tools/ansible/template/omni_infer_server_template.yml)
+
+执行过程
+1. 连接各服务器
+	1. **SSH连接建立**：
+	   - 使用`ansible_user`指定的用户
+	   - 通过`ansible_ssh_private_key_file`指定的私钥进行认证
+	   - 使用`ansible_ssh_common_args`中的SSH参数
+	2. **主机组管理**：
+	   - 根据inventory文件中的`children`定义主机组
+	   - 每个主机组（P、D、C）代表不同的角色
+2. Task执行
+	1. **任务顺序**：
+	   - 任务按照在playbook中定义的顺序执行
+	   - 使用`gather_facts: yes`收集目标主机信息
+	2. **错误处理**：
+	   - `any_errors_fatal: true`确保任何错误都会停止执行
+	   - `max_fail_percentage: 0`不允许任何失败
+	3. **条件执行**：
+	   - 使用`when`条件控制任务执行
+	   - 使用`run_once: yes`确保任务只执行一次
+
+这个Ansible脚本主要用于部署和管理一个分布式AI推理系统，包括Docker容器的管理、代码同步、服务器启动等操作。通过合理的标签管理和条件控制，可以灵活地执行不同的部署阶段。
+
+### 启动流程概览
+
+```mermaid
+graph TD
+    A[环境准备] --> B[容器管理]
+    B --> C[Ranktable生成]
+    C --> D[服务启动]
+    D --> E[代理配置]
+    
+    A1[创建目录<br/>设置环境变量] --> A
+    B1[停止旧容器<br/>启动新容器] --> B
+    C1[生成prefill ranktable<br/>生成decode ranktable<br/>合并全局ranktable] --> C
+    D1[启动decode服务<br/>等待80秒<br/>启动prefill服务] --> D
+    E1[配置nginx代理<br/>启动负载均衡] --> E
+```
+
+### 详细启动过程
+
+#### 1. run_docker 阶段
+
+**执行主机**: P组、D组、C组的所有主机
+
+**主要任务**:
+- 生成容器名称（添加主机名后缀）
+- 检查并删除已存在的容器
+- 启动新的Docker容器
+
+**关键命令**:
+```bash
+# 启动prefill容器
+docker run -it --shm-size=500g [各种挂载参数] -d --name $DOCKER_NAME_P $DOCKER_IMAGE_ID
+
+# 启动decode容器  
+docker run -it --shm-size=500g [各种挂载参数] -d --name $DOCKER_NAME_D $DOCKER_IMAGE_ID
+
+# 启动proxy容器
+docker run -it --shm-size=500g [各种挂载参数] -d --name $DOCKER_NAME_C $DOCKER_IMAGE_ID
+```
+
+#### 2. sync_code 阶段
+
+**执行主机**: 所有主机
+
+**主要任务**:
+- 获取执行器IP地址
+- 删除目标机器上的旧代码
+- 同步代码到所有实例
+- 在容器内更新代码
+
+**关键命令**:
+```bash
+# 同步代码
+synchronize: src: "{{ ansible_env.CODE_PATH }}/omniinfer" dest: "{{ ansible_env.CODE_PATH }}/"
+
+# 容器内更新代码
+docker exec $DOCKER_NAME_P /bin/bash -c 'cd /data/local_code_path/omniinfer/infer_engines && git config --global --add safe.directory /data/local_code_path/omniinfer/infer_engines/vllm && cd vllm && git checkout -f && cd .. && bash bash_install_code.sh && pip uninstall vllm -y && pip uninstall omniinfer -y && cd vllm && SETUPTOOLS_SCM_PRETEND_VERSION=0.9.0 VLLM_TARGET_DEVICE=empty pip install -e . && cd ../../ && pip install -e . && pip uninstall numpy -y && pip install numpy==1.26'
+```
+
+#### 3. ranktable 阶段
+
+**执行主机**: P组、D组主机
+
+**主要任务**:
+- 生成prefill ranktable文件
+- 生成decode ranktable文件  
+- 生成全局ranktable文件
+- 同步ranktable文件到所有实例
+
+**关键命令**:
+```bash
+# 生成prefill ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode gen --prefill-server-list "${PREFILL_SERVER_LIST}" --api-server --save-dir ${PREFILL_RANKTABLE_SAVE_PATH}
+
+# 生成decode ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode gen --decode-server-list ${DECODE_SERVER_LIST} --save-dir ${DECODE_RANKTABLE_SAVE_PATH}
+
+# 生成全局ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode merge-all --api-server-list ${api_server_files} --prefill-server-list ${prefill_local_ranktable_merge} --decode-server-list ${decode_local_ranktable_merge} --save-dir ${RANKTABLE_SAVE_PATH}/global
+```
+
+#### 4. run_server 阶段
+
+**执行主机**: P组、D组主机
+
+**主要任务**:
+- 杀死现有Python进程
+- 启动prefill服务
+- 启动decode服务
+
+**关键命令**:
+```bash
+# 杀死Python进程
+ps aux | grep "python" | grep -v "grep" | awk '{print $2}' | xargs kill -9
+
+# 启动prefill服务
+bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" --rank-table-path ${LOCAL_RANKTABLE_FLIE} --local-decode-server-ip-list "$SERVER_IP_LIST" --global-decode-server-ip-list "$SERVER_IP_LIST" --prefill-pod-num ${PREFILL_POD_NUM} --gloo-socket-ifname ${SOCKET_IFNAME} --tp-socket-ifname ${SOCKET_IFNAME} --model-path ${MODEL_PATH} --master-ip ${HOST_IP} --role "prefill" --kv-role "kv_producer" --max-model-len ${MODEL_LEN_MAX_PREFILL} --master-port ${MASTER_PORT} --base-api-port ${API_PORT} --tp ${PREFILL_TENSOR_PARALLEL_SIZE} --ascend-rt-visible-devices "${PREFILL_SERVER_LIST}" --kv-rank ${KV_RANK} --kv-engine-id ${KV_RANK} --kv-parallel-size ${KV_PARALLEL_SIZE} --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} --gpu-util ${GPU_UTIL} --vllm-enable-mc2 ${VLLM_ENABLE_MC2} --extra-args "${EXTRA_ARGS}" --hccl-buffsize "${HCCL_BUFFSIZE}" --hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" --log-dir "${LOG_PATH}"
+
+# 启动decode服务
+bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" --rank-table-path ${LOCAL_RANKTABLE_FLIE} --local-decode-server-ip-list "$SERVER_IP_LIST" --global-decode-server-ip-list "$SERVER_IP_LIST" --prefill-pod-num ${PREFILL_POD_NUM} --gloo-socket-ifname ${SOCKET_IFNAME} --tp-socket-ifname ${SOCKET_IFNAME} --num-servers ${NUM_SERVERS} --num-dp ${dp} --server-offset ${config_dict[$HOST]:-0} --model-path ${MODEL_PATH} --master-ip ${HOST_IP} --role "decode" --kv-role "kv_consumer" --max-model-len ${MODEL_LEN_MAX_DECODE} --master-port ${MASTER_PORT} --base-api-port ${API_PORT} --tp ${DECODE_TENSOR_PARALLEL_SIZE} --kv-rank ${PREFILL_POD_NUM} --kv-engine-id ${PREFILL_POD_NUM} --kv-parallel-size ${KV_PARALLEL_SIZE} --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} --gpu-util ${GPU_UTIL} --additional-config "$ADDITIONAL_CONFIG" --vllm-enable-mc2 ${VLLM_ENABLE_MC2} --extra-args "${EXTRA_ARGS}" --hccl-buffsize "${HCCL_BUFFSIZE}" --hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" --log-dir "${LOG_PATH}"
+```
+
+#### 5. run_proxy 阶段
+
+**执行主机**: C组主机
+
+**主要任务**:
+- 杀死现有nginx进程
+- 下载并编译nginx
+- 启动全局代理服务
+
+**关键命令**:
+```bash
+# 杀死nginx进程
+ps aux | grep "nginx" | grep -v "grep" | awk '{print $2}' | xargs kill -9
+
+# 下载nginx
+wget --no-check-certificate "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz"
+
+# 编译nginx
+bash build.sh
+
+# 启动代理服务
+bash global_proxy.sh --listen-port "$PROXY_NODE_PORT" --prefill-servers-list "$prefill_result" --decode-servers-list "$decode_result" --log-file /dev/shm/trace/logs/nginx_error.log --log-level notice --core-num 4 --start-core-index 16
+```
+
+#### 6. fetch_log 阶段
+
+**执行主机**: 执行器主机
+
+**主要任务**:
+- 创建日志目录
+- 从所有机器拉取日志到执行器
+
+**关键命令**:
+```bash
+# 创建日志目录
+mkdir -p "{{ ansible_env.LOG_PATH_IN_EXECUTOR }}/{{ inventory_hostname }}"
+
+# 拉取日志
+synchronize: mode: pull src: "{{ ansible_env.LOG_PATH }}" dest: "{{ ansible_env.LOG_PATH_IN_EXECUTOR }}/{{ inventory_hostname }}/"
+```
+
 
 ## 启动脚本
 
