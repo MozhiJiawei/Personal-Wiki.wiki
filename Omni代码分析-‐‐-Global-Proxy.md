@@ -529,7 +529,135 @@ mkdir -p "{{ ansible_env.LOG_PATH_IN_EXECUTOR }}/{{ inventory_hostname }}"
 synchronize: mode: pull src: "{{ ansible_env.LOG_PATH }}" dest: "{{ ansible_env.LOG_PATH_IN_EXECUTOR }}/{{ inventory_hostname }}/"
 ```
 
-
 ## 启动脚本
+```
+├── scripts/                     # 核心脚本工具
+│   ├── pd_run.sh               # PD分离服务启动脚本
+│   ├── pd_ranktable_tools.py   # Ranktable生成和管理工具
+│   ├── start_api_servers.py    # API服务器启动脚本
+│   ├── global_proxy.sh         # 全局代理启动脚本
+│   ├── test_start_api_servers_qwen.sh  # Qwen模型测试脚本
+│   ├── result.json             # 测试结果文件
+│   └── apiserverlog/           # API服务器日志目录
+│       └── server_0.log        # 服务器日志文件
+```
+
+### ranktable
+
+执行脚本：
+
+```
+# 生成prefill ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode gen \
+    --prefill-server-list "${PREFILL_SERVER_LIST}" \
+    --api-server \
+    --save-dir ${PREFILL_RANKTABLE_SAVE_PATH}
+
+# 生成decode ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode gen \
+    --decode-server-list ${DECODE_SERVER_LIST} \
+    --save-dir ${DECODE_RANKTABLE_SAVE_PATH}
+
+# 生成全局ranktable
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode merge-all \
+    --api-server-list ${api_server_files} \
+    --prefill-server-list ${prefill_local_ranktable_merge} \
+    --decode-server-list ${decode_local_ranktable_merge} \
+    --save-dir ${RANKTABLE_SAVE_PATH}/global
+```
+
+执行结果：Merge后的全局rankTable：
+```json
+{
+    "version": "1.0",
+    "status": "completed",
+    "server_group_list": [
+        {
+            "group_id": "0",
+            "server_count": "1",
+            "server_list": [
+                {
+                    "server_id": "host_ip",
+                    "server_ip": "host_ip"
+                }
+            ]
+        },
+        {
+            "group_id": "1",
+            "server_count": "1",
+            "server_list": [
+                {
+                    "server_id": "host_ip",
+                    "server_ip": "host_ip",
+                    "device": [
+                        {
+                            "device_id": "0",
+                            "device_ip": "device_ip_0",
+                            "rank_id": "0"
+                        },
+                        {
+                            "device_id": "1",
+                            "device_ip": "device_ip_1",
+                            "rank_id": "1"
+                        }
+                        // ... 更多设备
+                    ]
+                }
+                // ... 更多Server
+            ]
+        },
+        {
+            "group_id": "2",
+            "server_count": "1",
+            "server_list": [
+                {
+                    "server_id": "host_ip",
+                    "server_ip": "host_ip",
+                    "device": [
+                        {
+                            "device_id": "0",
+                            "device_ip": "device_ip_0",
+                            "rank_id": "0"
+                        },
+                        {
+                            "device_id": "1",
+                            "device_ip": "device_ip_1",
+                            "rank_id": "1"
+                        }
+                        // ... 更多设备
+                    ]
+                }
+                // ... 更多Server
+            ]
+        }
+    ]
+}
+```
+
+RankTable的作用：
+1. 用于初始化HCCL集合通信库
+  ```bash
+  # 在pd_run.sh中使用ranktable配置分布式通信
+  --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" \
+  --rank-table-path ${LOCAL_RANKTABLE_FLIE}
+  ```
+2. rankTable中的服务器信息通过命令行的方式传递给Global_Proxy（Ngnix），做上层负载均衡使用
+  ```bash
+  # 在部署脚本中，ranktable信息被转换为服务器列表
+  prefill_result="{{ PREFILL_API_SERVER_LIST }}"
+  decode_result="{{ DECODE_API_SERVER_LIST }}"
+  
+  # 然后传递给Global_Proxy
+  bash global_proxy.sh \
+    --prefill-servers-list "$prefill_result" \
+    --decode-servers-list "$decode_result"
+  ```
+
+### Server启动（run_pd.sh脚本）
+
+
 
 ## Global_Proxy负载均衡器
