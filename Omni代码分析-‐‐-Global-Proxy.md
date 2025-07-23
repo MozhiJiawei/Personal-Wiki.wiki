@@ -233,3 +233,42 @@ docker run -it --shm-size=500g \
     健康检查: HTTP探针
 ```
 
+# 开发视图
+
+## 目录结构概览
+
+```
+tools/
+├── README.md                    # PD运行文档，包含详细的部署示例
+├── scripts/                     # 核心脚本工具
+│   ├── pd_run.sh               # PD分离服务启动脚本
+│   ├── pd_ranktable_tools.py   # Ranktable生成和管理工具
+│   ├── start_api_servers.py    # API服务器启动脚本
+│   ├── global_proxy.sh         # 全局代理启动脚本
+│   ├── test_start_api_servers_qwen.sh  # Qwen模型测试脚本
+│   ├── result.json             # 测试结果文件
+│   └── apiserverlog/           # API服务器日志目录
+│       └── server_0.log        # 服务器日志文件
+├── docker/                      # Docker容器化工具
+│   ├── build_base_py311.sh     # Python 3.11基础镜像构建脚本
+│   ├── build_vllm.sh           # vLLM镜像构建脚本
+│   ├── Dockerfile.openEuler.py311.CANNdev.910c  # 华为昇腾环境Dockerfile
+│   └── Dockerfile.vllm-omni.source  # vLLM-omni源码Dockerfile
+└── ansible/                     # Ansible自动化部署工具
+    ├── README.md               # Ansible部署文档
+    ├── omni_infer_inventory_used_for_CI.yml      # CI环境清单配置
+    ├── omni_infer_inventory_user_for_long_term_test.yml  # 长期测试环境清单
+    ├── omni_infer_server_used_for_CI.yml        # CI环境服务器配置
+    ├── omni_infer_server_used_for_long_term_test.yml    # 长期测试服务器配置
+    └── template/               # 配置模板目录
+        ├── README.md           # 模板使用说明
+        ├── omni_infer_inventory_used_for_2P1D.yml  # 2P1D部署模板
+        ├── omni_infer_inventory_used_for_4P1D.yml  # 4P1D部署模板
+        └── omni_infer_server_template.yml         # 服务器配置模板
+```
+
+## Ansible
+
+## 启动脚本
+
+## Global_Proxy负载均衡器
