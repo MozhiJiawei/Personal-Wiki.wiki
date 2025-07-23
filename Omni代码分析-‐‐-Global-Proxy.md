@@ -103,3 +103,109 @@ FROM ${BASE_IMAGE}  # 继承上面的基础镜像
 
 - **omni_infer源码**: 项目主要代码，以开发模式安装
 - **推理引擎**: `bash bash_install_code.sh` 安装推理引擎
+
+### 容器运行时资源配置
+
+```txt
+容器实例规格:
+  Prefill容器:
+    命名: omni_infer_prefill_p{node_rank}
+    资源限制:
+      NPU: 0-16 NPU卡专用
+      内存: 500GB共享内存
+      CPU: 16-32核心
+    网络: host模式(高性能)
+    存储挂载:
+      - 模型目录: /data/models (只读)
+      - 日志目录: /var/log/omni_infer
+      - 配置目录: /etc/omni_infer
+
+  Decode容器:
+    命名: omni_infer_decode_d{node_rank}
+    资源限制:
+      NPU: 0-16卡专用
+      内存: 500GB共享内存
+      CPU: 8-16核心
+    网络: host模式(高性能)
+    存储挂载: (同Prefill)
+
+  Proxy容器:
+    命名: omni_infer_proxy_c{node_rank}
+    资源限制:
+      CPU: 4-8核心
+      内存: 8-16GB
+    网络: host模式
+    端口映射: proxy_port + node_rank
+```
+
+### 挂载目录配置
+
+容器启动脚本：
+
+```shell
+docker run -it --shm-size=500g \
+  # 环境变量设置
+  -e OMNI_INFER_SCRIPTS=$OMNI_INFER_SCRIPTS \
+  -e RANKTABLE_SAVE_PATH={{ ranktable_save_path }} \
+  -e MODEL_PATH=$MODEL_PATH \
+  -e LOG_PATH=$LOG_PATH \
+  # 网络和权限设置
+  --net=host \
+  --privileged=true \
+  -u root \
+  -w /data \
+  # NPU设备挂载
+  --device=/dev/davinci_manager \
+  --device=/dev/hisi_hdc \
+  --device=/dev/devmm_svm \
+  --entrypoint=bash \
+  # 挂载目录配置
+  -v /usr/local/Ascend/driver:/usr/local/Ascend/driver \
+  -v /usr/local/dcmi:/usr/local/dcmi \
+  -v /usr/local/bin/npu-smi:/usr/local/bin/npu-smi \
+  -v /etc/ascend_install.info:/etc/ascend_install.info \
+  -v /usr/local/sbin:/usr/local/sbin \
+  -v /etc/hccn.conf:/etc/hccn.conf \
+  -v /usr/bin/hccn_tool:/usr/bin/hccn_tool \
+  -v /tmp:/tmp \
+  -v /data:/data \
+  -v $MODEL_PATH:$MODEL_PATH \
+  -v $LOG_PATH:$LOG_PATH \
+  -v $SCRIPTS_PATH:$SCRIPTS_PATH \
+  -v $CODE_PATH:$CODE_PATH \
+  -v {{ ranktable_save_path }}:{{ ranktable_save_path }} \
+  -v /usr/share/zoneinfo/Asia/Shanghai:/etc/localtime \
+```
+
+挂载目录详细信息：
+
+* Ascend NPU 相关目录
+
+| 宿主机路径 | 容器内路径 | 用途 |
+|------------|------------|------|
+| `/usr/local/Ascend/driver` | `/usr/local/Ascend/driver` | NPU驱动文件 |
+| `/usr/local/dcmi` | `/usr/local/dcmi` | DCMI接口 |
+| `/usr/local/bin/npu-smi` | `/usr/local/bin/npu-smi` | NPU管理工具 |
+| `/etc/ascend_install.info` | `/etc/ascend_install.info` | Ascend安装信息 |
+| `/usr/local/sbin` | `/usr/local/sbin` | 系统管理工具 |
+| `/etc/hccn.conf` | `/etc/hccn.conf` | HCCL网络配置 |
+| `/usr/bin/hccn_tool` | `/usr/bin/hccn_tool` | HCCL工具 |
+
+* 数据和模型目录
+
+| 宿主机路径 | 容器内路径 | 用途 |
+|------------|------------|------|
+| `/data` | `/data` | 数据根目录 |
+| `$MODEL_PATH` | `$MODEL_PATH` | 模型文件目录 |
+| `$LOG_PATH` | `$LOG_PATH` | 日志文件目录 |
+| `$SCRIPTS_PATH` | `$SCRIPTS_PATH` | 脚本文件目录 |
+| `$CODE_PATH` | `$CODE_PATH` | 代码库目录 |
+| `{{ ranktable_save_path }}` | `{{ ranktable_save_path }}` | RankTable文件目录 |
+
+* 系统配置目录
+
+| 宿主机路径 | 容器内路径 | 用途 |
+|------------|------------|------|
+| `/tmp` | `/tmp` | 临时文件目录 |
+| `/usr/share/zoneinfo/Asia/Shanghai` | `/etc/localtime` | 时区配置文件 |
+
