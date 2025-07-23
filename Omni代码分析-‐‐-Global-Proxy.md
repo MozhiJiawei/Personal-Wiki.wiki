@@ -656,8 +656,30 @@ RankTable的作用：
     --decode-servers-list "$decode_result"
   ```
 
-### Server启动（run_pd.sh脚本）
+### Server启动（pd_run.sh脚本）
 
+调用过程：pd_run.sh ==> start_api_server.py ==> 设置环境变量、生成vllm启动脚本并启动子进程 ==> 启动健康检查
 
+vllm执行脚本示例（以环境实测为准）：
+
+```bash
+vllm serve ${MODEL_PATH} \
+    --trust-remote-code \
+    --gpu-memory-utilization ${GPU_UTIL} \
+    --block_size 128 \
+    --tensor-parallel-size ${PREFILL_TENSOR_PARALLEL_SIZE} \
+    --data-parallel-size 1 \
+    --data-parallel-size-local 1 \
+    --data-parallel-address ${HOST_IP} \
+    --data-parallel-rpc-port ${MASTER_PORT} \
+    --port ${API_PORT} \
+    --served-model-name "deepseek" \
+    --max-model-len ${MODEL_LEN_MAX_PREFILL} \
+    --enable-mtp \
+    --speculative_config '{"method": "mtp", "num_speculative_tokens": 1}' \
+    --kv-transfer-config '${KV_TRANSFER_CONFIG}' \
+    --additional-config '${ADDITIONAL_CONFIG}' \
+    ${EXTRA_ARGS}
+```
 
 ## Global_Proxy负载均衡器
