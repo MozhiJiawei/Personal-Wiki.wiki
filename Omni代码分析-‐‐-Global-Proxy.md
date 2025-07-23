@@ -209,3 +209,27 @@ docker run -it --shm-size=500g \
 | `/tmp` | `/tmp` | 临时文件目录 |
 | `/usr/share/zoneinfo/Asia/Shanghai` | `/etc/localtime` | 时区配置文件 |
 
+### 端口分配策略
+
+```txt
+端口规划 (基于配置参数):
+  全局代理:
+    端口: proxy_port + node_rank
+    例如: 8080, 8081, 8082...
+
+  Prefill服务:
+    Master端口: global_port_base + port_offset.P + node_rank
+    API端口: base_api_port + port_offset.P + node_rank
+    例如: 8503, 9001 (P0), 8504, 9002 (P1)
+
+  Decode服务:
+    Master端口: global_port_base + port_offset.D
+    API端口: base_api_port + port_offset.D + node_rank
+    例如: 8603, 9101 (D0), 8603, 9102 (D1)
+
+  内部通信:
+    HCCL通信: 动态分配
+    KV缓存: 5568 (ZMQ)
+    健康检查: HTTP探针
+```
+
