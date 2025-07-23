@@ -436,7 +436,8 @@ bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh \
     --base-api-port ${API_PORT} \
     --tp ${PREFILL_TENSOR_PARALLEL_SIZE} \
     --ascend-rt-visible-devices "${PREFILL_SERVER_LIST}" \
-    --kv-rank ${KV_RANK} --kv-engine-id ${KV_RANK} \
+    --kv-rank ${KV_RANK} \
+    --kv-engine-id ${KV_RANK} \
     --kv-parallel-size ${KV_PARALLEL_SIZE} \
     --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} \
     --gpu-util ${GPU_UTIL} \
@@ -461,15 +462,18 @@ bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh \
 	--model-path ${MODEL_PATH} \
 	--master-ip ${HOST_IP} \
 	--role "decode" \
-	--kv-role "kv_consumer" --max-model-len ${MODEL_LEN_MAX_DECODE} \
+	--kv-role "kv_consumer" \
+	--max-model-len ${MODEL_LEN_MAX_DECODE} \
 	--master-port ${MASTER_PORT} \
-	--base-api-port ${API_PORT} --tp ${DECODE_TENSOR_PARALLEL_SIZE} \
+	--base-api-port ${API_PORT} \
+	--tp ${DECODE_TENSOR_PARALLEL_SIZE} \
 	--kv-rank ${PREFILL_POD_NUM} \
 	--kv-engine-id ${PREFILL_POD_NUM} \
 	--kv-parallel-size ${KV_PARALLEL_SIZE} \
 	--model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} \
 	--gpu-util ${GPU_UTIL} \
-	--additional-config "$ADDITIONAL_CONFIG" --vllm-enable-mc2 ${VLLM_ENABLE_MC2} \
+	--additional-config "$ADDITIONAL_CONFIG" \
+	--vllm-enable-mc2 ${VLLM_ENABLE_MC2} \
 	--extra-args "${EXTRA_ARGS}" \
 	--hccl-buffsize "${HCCL_BUFFSIZE}" \
 	--hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" \
@@ -505,7 +509,8 @@ bash global_proxy.sh \
 	--log-file /dev/shm/trace/logs/nginx_error.log \
 	--log-level notice \
 	--core-num 4 \
-	--start-core-index 16```
+	--start-core-index 16
+```
 
 #### 6. fetch_log 阶段
 
