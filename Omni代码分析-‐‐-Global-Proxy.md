@@ -346,6 +346,7 @@ docker run -it --shm-size=500g [各种挂载参数] -d --name $DOCKER_NAME_C $DO
 - 删除目标机器上的旧代码
 - 同步代码到所有实例
 - 在容器内更新代码
+- 下载vllm，对齐软件依赖
 
 **关键命令**:
 ```bash
@@ -353,7 +354,20 @@ docker run -it --shm-size=500g [各种挂载参数] -d --name $DOCKER_NAME_C $DO
 synchronize: src: "{{ ansible_env.CODE_PATH }}/omniinfer" dest: "{{ ansible_env.CODE_PATH }}/"
 
 # 容器内更新代码
-docker exec $DOCKER_NAME_P /bin/bash -c 'cd /data/local_code_path/omniinfer/infer_engines && git config --global --add safe.directory /data/local_code_path/omniinfer/infer_engines/vllm && cd vllm && git checkout -f && cd .. && bash bash_install_code.sh && pip uninstall vllm -y && pip uninstall omniinfer -y && cd vllm && SETUPTOOLS_SCM_PRETEND_VERSION=0.9.0 VLLM_TARGET_DEVICE=empty pip install -e . && cd ../../ && pip install -e . && pip uninstall numpy -y && pip install numpy==1.26'
+docker exec $DOCKER_NAME_P /bin/bash -c ' \
+    cd /data/local_code_path/omniinfer/infer_engines && \
+    git config --global --add safe.directory /data/local_code_path/omniinfer/infer_engines/vllm && \
+    cd vllm && git checkout -f && \
+    cd .. && \
+    bash bash_install_code.sh && \
+    pip uninstall vllm -y && \
+    pip uninstall omniinfer -y && \
+    cd vllm && \
+    SETUPTOOLS_SCM_PRETEND_VERSION=0.9.0 VLLM_TARGET_DEVICE=empty pip install -e . && \
+    cd ../../ && \
+    pip install -e . && \
+    pip uninstall numpy -y && \
+    pip install numpy==1.26'
 ```
 
 #### 3. ranktable 阶段
@@ -369,13 +383,25 @@ docker exec $DOCKER_NAME_P /bin/bash -c 'cd /data/local_code_path/omniinfer/infe
 **关键命令**:
 ```bash
 # 生成prefill ranktable
-python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode gen --prefill-server-list "${PREFILL_SERVER_LIST}" --api-server --save-dir ${PREFILL_RANKTABLE_SAVE_PATH}
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode gen \
+    --prefill-server-list "${PREFILL_SERVER_LIST}" \
+    --api-server \
+    --save-dir ${PREFILL_RANKTABLE_SAVE_PATH}
 
 # 生成decode ranktable
-python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode gen --decode-server-list ${DECODE_SERVER_LIST} --save-dir ${DECODE_RANKTABLE_SAVE_PATH}
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode gen \
+    --decode-server-list ${DECODE_SERVER_LIST} \
+    --save-dir ${DECODE_RANKTABLE_SAVE_PATH}
 
 # 生成全局ranktable
-python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode merge-all --api-server-list ${api_server_files} --prefill-server-list ${prefill_local_ranktable_merge} --decode-server-list ${decode_local_ranktable_merge} --save-dir ${RANKTABLE_SAVE_PATH}/global
+python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py \
+    --mode merge-all \
+    --api-server-list ${api_server_files} \
+    --prefill-server-list ${prefill_local_ranktable_merge} \
+    --decode-server-list ${decode_local_ranktable_merge} \
+    --save-dir ${RANKTABLE_SAVE_PATH}/global
 ```
 
 #### 4. run_server 阶段
@@ -393,10 +419,62 @@ python ${CODE_PATH}/omniinfer/tools/scripts/pd_ranktable_tools.py --mode merge-a
 ps aux | grep "python" | grep -v "grep" | awk '{print $2}' | xargs kill -9
 
 # 启动prefill服务
-bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" --rank-table-path ${LOCAL_RANKTABLE_FLIE} --local-decode-server-ip-list "$SERVER_IP_LIST" --global-decode-server-ip-list "$SERVER_IP_LIST" --prefill-pod-num ${PREFILL_POD_NUM} --gloo-socket-ifname ${SOCKET_IFNAME} --tp-socket-ifname ${SOCKET_IFNAME} --model-path ${MODEL_PATH} --master-ip ${HOST_IP} --role "prefill" --kv-role "kv_producer" --max-model-len ${MODEL_LEN_MAX_PREFILL} --master-port ${MASTER_PORT} --base-api-port ${API_PORT} --tp ${PREFILL_TENSOR_PARALLEL_SIZE} --ascend-rt-visible-devices "${PREFILL_SERVER_LIST}" --kv-rank ${KV_RANK} --kv-engine-id ${KV_RANK} --kv-parallel-size ${KV_PARALLEL_SIZE} --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} --gpu-util ${GPU_UTIL} --vllm-enable-mc2 ${VLLM_ENABLE_MC2} --extra-args "${EXTRA_ARGS}" --hccl-buffsize "${HCCL_BUFFSIZE}" --hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" --log-dir "${LOG_PATH}"
+bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh \
+    --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" \
+    --rank-table-path ${LOCAL_RANKTABLE_FLIE} \
+    --local-decode-server-ip-list "$SERVER_IP_LIST" \
+    --global-decode-server-ip-list "$SERVER_IP_LIST" \
+    --prefill-pod-num ${PREFILL_POD_NUM} \
+    --gloo-socket-ifname ${SOCKET_IFNAME} \
+    --tp-socket-ifname ${SOCKET_IFNAME} \
+    --model-path ${MODEL_PATH} \
+    --master-ip ${HOST_IP} \
+    --role "prefill" \
+    --kv-role "kv_producer" \
+    --max-model-len ${MODEL_LEN_MAX_PREFILL} \
+    --master-port ${MASTER_PORT} \
+    --base-api-port ${API_PORT} \
+    --tp ${PREFILL_TENSOR_PARALLEL_SIZE} \
+    --ascend-rt-visible-devices "${PREFILL_SERVER_LIST}" \
+    --kv-rank ${KV_RANK} --kv-engine-id ${KV_RANK} \
+    --kv-parallel-size ${KV_PARALLEL_SIZE} \
+    --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} \
+    --gpu-util ${GPU_UTIL} \
+    --vllm-enable-mc2 ${VLLM_ENABLE_MC2} \
+    --extra-args "${EXTRA_ARGS}" \
+    --hccl-buffsize "${HCCL_BUFFSIZE}" \
+    --hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" \
+    --log-dir "${LOG_PATH}"
 
 # 启动decode服务
-bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh --global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" --rank-table-path ${LOCAL_RANKTABLE_FLIE} --local-decode-server-ip-list "$SERVER_IP_LIST" --global-decode-server-ip-list "$SERVER_IP_LIST" --prefill-pod-num ${PREFILL_POD_NUM} --gloo-socket-ifname ${SOCKET_IFNAME} --tp-socket-ifname ${SOCKET_IFNAME} --num-servers ${NUM_SERVERS} --num-dp ${dp} --server-offset ${config_dict[$HOST]:-0} --model-path ${MODEL_PATH} --master-ip ${HOST_IP} --role "decode" --kv-role "kv_consumer" --max-model-len ${MODEL_LEN_MAX_DECODE} --master-port ${MASTER_PORT} --base-api-port ${API_PORT} --tp ${DECODE_TENSOR_PARALLEL_SIZE} --kv-rank ${PREFILL_POD_NUM} --kv-engine-id ${PREFILL_POD_NUM} --kv-parallel-size ${KV_PARALLEL_SIZE} --model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} --gpu-util ${GPU_UTIL} --additional-config "$ADDITIONAL_CONFIG" --vllm-enable-mc2 ${VLLM_ENABLE_MC2} --extra-args "${EXTRA_ARGS}" --hccl-buffsize "${HCCL_BUFFSIZE}" --hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" --log-dir "${LOG_PATH}"
+bash ${CODE_PATH}/omniinfer/tools/scripts/pd_run.sh \
+	--global-rank-table-path "${RANKTABLE_SAVE_PATH}/global/global_ranktable_merge.json" \
+	--rank-table-path ${LOCAL_RANKTABLE_FLIE} \
+	--local-decode-server-ip-list "$SERVER_IP_LIST" \
+	--global-decode-server-ip-list "$SERVER_IP_LIST" \
+	--prefill-pod-num ${PREFILL_POD_NUM} \
+	--gloo-socket-ifname ${SOCKET_IFNAME} \
+	--tp-socket-ifname ${SOCKET_IFNAME} \
+	--num-servers ${NUM_SERVERS} \
+	--num-dp ${dp} \
+	--server-offset ${config_dict[$HOST]:-0} \
+	--model-path ${MODEL_PATH} \
+	--master-ip ${HOST_IP} \
+	--role "decode" \
+	--kv-role "kv_consumer" --max-model-len ${MODEL_LEN_MAX_DECODE} \
+	--master-port ${MASTER_PORT} \
+	--base-api-port ${API_PORT} --tp ${DECODE_TENSOR_PARALLEL_SIZE} \
+	--kv-rank ${PREFILL_POD_NUM} \
+	--kv-engine-id ${PREFILL_POD_NUM} \
+	--kv-parallel-size ${KV_PARALLEL_SIZE} \
+	--model-extra-cfg-path ${MODEL_EXTRA_CFG_PATH} \
+	--gpu-util ${GPU_UTIL} \
+	--additional-config "$ADDITIONAL_CONFIG" --vllm-enable-mc2 ${VLLM_ENABLE_MC2} \
+	--extra-args "${EXTRA_ARGS}" \
+	--hccl-buffsize "${HCCL_BUFFSIZE}" \
+	--hccl-op-expansion-mode "${HCCL_OP_EXPANSION_MODE}" \
+	--log-dir "${LOG_PATH}"
+
 ```
 
 #### 5. run_proxy 阶段
@@ -420,8 +498,14 @@ wget --no-check-certificate "https://nginx.org/download/nginx-${NGINX_VERSION}.t
 bash build.sh
 
 # 启动代理服务
-bash global_proxy.sh --listen-port "$PROXY_NODE_PORT" --prefill-servers-list "$prefill_result" --decode-servers-list "$decode_result" --log-file /dev/shm/trace/logs/nginx_error.log --log-level notice --core-num 4 --start-core-index 16
-```
+bash global_proxy.sh \
+	--listen-port "$PROXY_NODE_PORT" \
+	--prefill-servers-list "$prefill_result" \
+	--decode-servers-list "$decode_result" \
+	--log-file /dev/shm/trace/logs/nginx_error.log \
+	--log-level notice \
+	--core-num 4 \
+	--start-core-index 16```
 
 #### 6. fetch_log 阶段
 
