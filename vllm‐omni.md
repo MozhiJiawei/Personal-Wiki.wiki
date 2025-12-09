@@ -2,6 +2,16 @@
 
 [社区PPT介绍](https://docs.google.com/presentation/d/1Y7t2Zm3BIISPN-_X_sDpxZMNCWir2rAx/edit?slide=id.p27#slide=id.p27)
 
+## 开源组织
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/d3bbb02f-cb7f-423f-9db0-49bce8cdc5f1" />
+
+三位Committer的信息，这是一个有强烈华为背景的项目：
+
+* **Roger Wang**：华人（San Francisco）；华盛顿大学理学硕士；23年毕业，目前就职于Roblox游戏开发平台公司
+* **Hongsheng Liu**：刘红升；**华为**；4.79年；19级；2012 - 分布式并行计算实验室
+* **Han Gao**:高寒；**华为**；5.X年；15级；香港研究所 - AI框架与数据技术实验室
+
+
 
 
 # 定位 & 效果
